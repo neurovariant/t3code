@@ -2,10 +2,8 @@ import type { ProviderUserInputAnswers } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import {
-  parseElicitationForm,
-  type AcpAdapterV2Flavor,
-} from "@t3tools/provider-acp/server/adapter";
+import type { AcpAdapterV2Flavor } from "@t3tools/provider-acp/server/adapter";
+import { parseElicitationForm } from "@t3tools/provider-acp/server/elicitationForm";
 import {
   isUserInputAttachmentReference,
   splitUserInputAttachmentSuffix,
@@ -17,8 +15,8 @@ function unknownRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-const ANTIGRAVITY_QUESTION_ID = /^q([1-9]\d*)$/;
-const ANTIGRAVITY_OTHER_ID = /^q([1-9]\d*)_other$/;
+const ANTIGRAVITY_QUESTION_ID = /^q(0|[1-9]\d*)$/;
+const ANTIGRAVITY_OTHER_ID = /^q(0|[1-9]\d*)_other$/;
 const ANTIGRAVITY_COMPANION_PREFIX = "Optional free-form answer to:";
 
 type MatchedQuestion =
@@ -55,8 +53,10 @@ function isValidCompanion(
     companion?.enum == null &&
     companion?.oneOf == null &&
     trimmedText(companion?.title) === "Other" &&
-    description?.startsWith(ANTIGRAVITY_COMPANION_PREFIX) === true &&
-    description.slice(ANTIGRAVITY_COMPANION_PREFIX.length).trim() === title
+    (description === undefined ||
+      description === "Optional free-form answer" ||
+      (description.startsWith(ANTIGRAVITY_COMPANION_PREFIX) &&
+        description.slice(ANTIGRAVITY_COMPANION_PREFIX.length).trim() === title))
   );
 }
 
@@ -159,8 +159,8 @@ export const extractAntigravityElicitationForm: NonNullable<
   );
   if (parsed === undefined || parsed.questions.length !== matched.length) return undefined;
 
-  const questions = parsed.questions.map(
-    ({ allowCustomAnswer: _allowCustomAnswer, ...question }) => question,
+  const questions = parsed.questions.map(({ allowCustomAnswer: _allowCustomAnswer, ...question }) =>
+    question.multiSelect ? { ...question, allowCustomAnswer: true } : question,
   );
 
   return {
@@ -170,15 +170,14 @@ export const extractAntigravityElicitationForm: NonNullable<
       for (const [index, entry] of matched.entries()) {
         const question = questions[index];
         if (question === undefined) return { action: "cancel" };
+        const answer = Object.hasOwn(answers, entry.id) ? answers[entry.id] : undefined;
+        if (answer === undefined) continue;
         if (entry.kind === "freeform") {
-          const answer = Object.hasOwn(answers, entry.id) ? answers[entry.id] : undefined;
-          if (answer === undefined) continue;
           if (!Predicate.isString(answer)) return { action: "cancel" };
           entries.push([entry.id, answer]);
           continue;
         }
 
-        const answer = Object.hasOwn(answers, entry.id) ? answers[entry.id] : undefined;
         if (question.multiSelect === true) {
           if (Array.isArray(answer)) {
             if (!answer.every(Predicate.isString)) return { action: "cancel" };
